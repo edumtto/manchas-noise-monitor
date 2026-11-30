@@ -392,21 +392,28 @@
         const material = new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.05 });
         const figure = new THREE.Mesh(geometry, material);
         figure.castShadow = true;
+        figure.renderOrder = 1; // after his contact shadow, so it never darkens his feet
         figure.visible = false; // until the first pose image has loaded
         figure.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5 });
         const body = bendBody(material, figure.customDepthMaterial);
         anchor.add(figure);
 
-        // Soft contact shadow on the floor
+        // Contact shadow on the floor: a wide soft shade with a darker core where he sits
         const blob = new THREE.Mesh(
-            new THREE.PlaneGeometry(MASCOT_HEIGHT * 0.95, MASCOT_HEIGHT * 0.3),
+            new THREE.PlaneGeometry(MASCOT_HEIGHT * 1.05, MASCOT_HEIGHT * 0.36),
             new THREE.MeshBasicMaterial({
-                map: canvasTexture(128, 64, (ctx, w, h) => {
-                    const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
-                    g.addColorStop(0, 'rgba(40,24,12,0.55)');
-                    g.addColorStop(1, 'rgba(40,24,12,0)');
+                map: canvasTexture(256, 128, (ctx, w, h) => {
                     ctx.setTransform(1, 0, 0, h / w, 0, 0);
-                    ctx.fillStyle = g;
+                    const soft = ctx.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+                    soft.addColorStop(0, 'rgba(30,22,10,0.5)');
+                    soft.addColorStop(0.6, 'rgba(30,22,10,0.25)');
+                    soft.addColorStop(1, 'rgba(30,22,10,0)');
+                    ctx.fillStyle = soft;
+                    ctx.fillRect(0, 0, w, w);
+                    const core = ctx.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w * 0.3);
+                    core.addColorStop(0, 'rgba(25,18,8,0.45)');
+                    core.addColorStop(1, 'rgba(25,18,8,0)');
+                    ctx.fillStyle = core;
                     ctx.fillRect(0, 0, w, w);
                 }),
                 transparent: true,
@@ -414,7 +421,8 @@
             })
         );
         blob.rotation.x = -Math.PI / 2;
-        blob.position.y = 0.018;
+        // Above rugs and painted ground patches, and a little in front of him so it shows
+        blob.position.set(0, 0.045, 0.04);
         anchor.add(blob);
 
         const loader = new THREE.TextureLoader();
