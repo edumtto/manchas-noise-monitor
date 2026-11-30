@@ -41,7 +41,7 @@ body, html {
     opacity: 1;
 }
 
-/* With the 3D classroom showing, Manchas is drawn inside the scene instead */
+/* With a 3D scene showing, Manchas is drawn inside the scene instead */
 .mascot-container {
     transition: opacity 0.8s ease;
 }
@@ -50,7 +50,7 @@ body, html {
     opacity: 0;
 }
 
-/* classroom3d.js positions the Zzz at the 3D mascot's head */
+/* scene3d.js positions the Zzz at the 3D mascot's head */
 .scene-3d-active .sleep-animation-container {
     top: 0;
     left: 0;

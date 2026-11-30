@@ -13,7 +13,7 @@ const TRACKS = {
 // is the menu preview and stays behind the 3D canvas while it loads or can't render.
 const BACKGROUNDS = {
     'classroom': { name: 'Classroom', image: 'backgrounds/2D/classroom.jpg', model: 'backgrounds/3D/classroom.glb' },
-    'forest': { name: 'Forest', image: 'backgrounds/2D/forest.jpg' },
+    'forest': { name: 'Forest', image: 'backgrounds/2D/forest.jpg', model: 'backgrounds/3D/forest.glb' },
 };
 const DEFAULT_BACKGROUND = 'classroom';
 const BACKGROUND_STORAGE_KEY = 'manchas-background';
@@ -170,11 +170,11 @@ class NoiseMonitor {
 
         // In 3D mode the flat image stays underneath as a placeholder/fallback for the scene
         this.fullscreenContainer.style.backgroundImage = `url('${bg.image}')`;
-        if (window.Classroom3D) {
+        if (window.Scene3D) {
             if (this.is3DMode) {
-                window.Classroom3D.start(this.fullscreenContainer, bg.model);
+                window.Scene3D.start(this.fullscreenContainer, bg.model);
             } else {
-                window.Classroom3D.stop();
+                window.Scene3D.stop();
             }
         }
         Object.entries(this.backgroundButtons).forEach(([id, btn]) => {

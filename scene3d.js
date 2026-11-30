@@ -1,9 +1,10 @@
-// 3D classroom background rendered with three.js.
-// The static room is a model in backgrounds/3D (editable in Blender, see README).
+// 3D scene backgrounds (classroom, forest) rendered with three.js.
+// Each scene is a model in backgrounds/3D (editable in Blender, see README).
 // This file loads it, applies the cartoon look (toon shading + outlines) and adds
-// the live parts: drifting clouds, swaying lamps, spinning globe, dust and lights.
-// three.js loads lazily the first time the scene is shown; until it is ready
-// (or if WebGL or the model is unavailable) the flat PNG behind the canvas stays visible.
+// the live parts, found by object name: drifting clouds, swaying lamps and trees,
+// spinning globe, dust or falling leaves, and lights.
+// three.js loads lazily the first time a scene is shown; until it is ready
+// (or if WebGL or the model is unavailable) the flat image behind the canvas stays visible.
 (function () {
     const THREE_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
     const GLTF_LOADER_SRC = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js';
@@ -13,11 +14,33 @@
     const NO_OUTLINE = [
         'Floor', 'Ceiling', 'Rug', 'WindowGlass', 'ChalkboardFace', 'ShelfBack', 'GlobeStem', 'GlobeSphere',
         'GlobeRing', 'LampCord', 'LampShade', 'LampBulb', 'Paper', 'StickyNote', 'CupPencil',
+        'Sky', 'Cloud_', 'Ground', 'Path', 'Hill_', 'Grass', 'Flowers',
     ];
     // Lamps would throw a sun shadow across the chalkboard
-    const NO_SHADOW_CAST = ['Floor', 'Ceiling', 'Wall_', 'Window', 'Rug', 'Lamp_', 'ChalkboardFace'];
-    const UNLIT = ['LampBulb', 'WindowGlass'];
+    const NO_SHADOW_CAST = [
+        'Floor', 'Ceiling', 'Wall_', 'Window', 'Rug', 'Lamp_', 'ChalkboardFace',
+        'Sky', 'Cloud_', 'Ground', 'Path', 'Hill_', 'Flowers',
+    ];
+    const UNLIT = ['LampBulb', 'WindowGlass', 'Sky', 'Cloud_'];
     const SMOOTH_SHADED = ['ChalkboardFace'];
+
+    // Lighting for rooms, and for outdoor scenes (models with a `Sky` object)
+    const LOOKS = {
+        indoor: {
+            background: 0xf2dcb9,
+            hemisphere: [0xfff4e2, 0xb08356, 0.5],
+            ambient: 0.08,
+            sun: { color: 0xfff0d8, intensity: 0.42, position: [-5, 7, 8], target: [0.5, 0, 1], reach: 8 },
+        },
+        outdoor: {
+            background: 0xe2f3fc, // the sky's horizon color, which the fog fades into
+            fog: { near: 18, far: 75 },
+            hemisphere: [0xe6f5ff, 0x6f9a3c, 0.55],
+            ambient: 0.1,
+            sun: { color: 0xfff3dc, intensity: 0.5, position: [-8, 12, 9], target: [0, 0, -3], reach: 14 },
+        },
+    };
+    const CLOUD_RANGE = 60; // clouds drift right and wrap around past this distance from the centre
 
     // Manchas stands in the room as a flat cutout of the current pose image (see setupMascot)
     const MASCOT_HEIGHT = 1.0; // metres from floor to ear tips, sitting cross-legged: about a seated person
@@ -111,6 +134,23 @@
         return tex;
     }
 
+    function leafTexture() {
+        return canvasTexture(64, 64, (ctx, w, h) => {
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.moveTo(w / 2, 2);
+            ctx.quadraticCurveTo(w - 6, h / 2, w / 2, h - 2);
+            ctx.quadraticCurveTo(6, h / 2, w / 2, 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(w / 2, 8);
+            ctx.lineTo(w / 2, h - 6);
+            ctx.stroke();
+        });
+    }
+
     function glowTexture() {
         return canvasTexture(128, 128, (ctx, w, h) => {
             const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
@@ -159,7 +199,8 @@
                     alphaTest: source.alphaTest,
                     side: source.side,
                 };
-                const material = kind === 'unlit' ? new THREE.MeshBasicMaterial(params)
+                // The sky and clouds already are the far-away color, so fog would wash them out
+                const material = kind === 'unlit' ? new THREE.MeshBasicMaterial(Object.assign(params, { fog: false }))
                     : kind === 'smooth' ? new THREE.MeshLambertMaterial(params)
                     : new THREE.MeshToonMaterial(Object.assign(params, { gradientMap }));
                 converted.set(key, material);
@@ -186,16 +227,32 @@
         });
     }
 
+    // Objects whose own name starts with the prefix (not their children, which may share it)
+    function findByPrefix(root, prefix) {
+        const found = [];
+        (function visit(o) {
+            if (o.name.startsWith(prefix)) found.push(o);
+            else o.children.forEach(visit);
+        })(root);
+        return found;
+    }
+
     function buildScene(gltf) {
         scene = new THREE.Scene();
-        scene.background = new THREE.Color(0xf2dcb9);
-
         const model = gltf.scene;
+        const outdoor = findByPrefix(model, 'Sky').length > 0;
+        const look = outdoor ? LOOKS.outdoor : LOOKS.indoor;
+        scene.background = new THREE.Color(look.background);
+        if (look.fog) scene.fog = new THREE.Fog(look.background, look.fog.near, look.fog.far);
+
         styleModel(model);
         scene.add(model);
         scene.updateMatrixWorld(true);
 
-        const animated = { lamps: [], globe: model.getObjectByName('GlobeSphere'), windowSkies: [], motes: null };
+        const animated = {
+            lamps: [], globe: model.getObjectByName('GlobeSphere'), windowSkies: [], motes: null,
+            clouds: [], trees: [], leaves: [],
+        };
         const glowTex = glowTexture();
 
         // Window glass shows a slowly drifting sky, with a patch of sunlight on the floor
@@ -239,41 +296,64 @@
             animated.lamps.push({ pivot, base: pivot.rotation.clone(), phase: Math.random() * Math.PI * 2 });
         });
 
-        // Dust motes drifting through the window light
-        const moteCount = 90;
-        const motePositions = new Float32Array(moteCount * 3);
-        for (let i = 0; i < moteCount; i++) {
-            motePositions[i * 3] = (Math.random() - 0.5) * 11;
-            motePositions[i * 3 + 1] = 0.5 + Math.random() * 3.6;
-            motePositions[i * 3 + 2] = 0.5 + Math.random() * 5;
+        if (!outdoor) {
+            // Dust motes drifting through the window light
+            const moteCount = 90;
+            const motePositions = new Float32Array(moteCount * 3);
+            for (let i = 0; i < moteCount; i++) {
+                motePositions[i * 3] = (Math.random() - 0.5) * 11;
+                motePositions[i * 3 + 1] = 0.5 + Math.random() * 3.6;
+                motePositions[i * 3 + 2] = 0.5 + Math.random() * 5;
+            }
+            const moteGeometry = new THREE.BufferGeometry();
+            moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+            const motes = new THREE.Points(moteGeometry, new THREE.PointsMaterial({
+                map: glowTex, color: 0xfff1d0, size: 0.06, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending,
+            }));
+            scene.add(motes);
+            animated.motes = motes;
         }
-        const moteGeometry = new THREE.BufferGeometry();
-        moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-        const motes = new THREE.Points(moteGeometry, new THREE.PointsMaterial({
-            map: glowTex, color: 0xfff1d0, size: 0.06, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending,
-        }));
-        scene.add(motes);
-        animated.motes = motes;
+
+        // Clouds drift across the sky; trees sway gently around their base
+        animated.clouds = findByPrefix(model, 'Cloud_').map((cloud) => ({ cloud, speed: 0.12 + Math.random() * 0.1 }));
+        animated.trees = findByPrefix(model, 'Tree_').map((pivot) => ({ pivot, base: pivot.rotation.clone(), phase: Math.random() * Math.PI * 2 }));
+
+        animated.mascot = setupMascot(model);
+
+        if (outdoor) {
+            // A few leaves fluttering down around Manchas
+            const spot = animated.mascot.anchor.position;
+            const leafMap = leafTexture();
+            const leafColors = [0x6f9e3a, 0x8cb64b, 0xb9c94a, 0x4f8a33];
+            for (let i = 0; i < 16; i++) {
+                const leaf = new THREE.Mesh(
+                    new THREE.PlaneGeometry(0.07, 0.1),
+                    new THREE.MeshLambertMaterial({ map: leafMap, color: leafColors[i % leafColors.length], transparent: true, alphaTest: 0.3, side: THREE.DoubleSide })
+                );
+                leaf.position.set(spot.x + (Math.random() - 0.5) * 8, Math.random() * 4.5, spot.z - 4 + Math.random() * 5);
+                scene.add(leaf);
+                animated.leaves.push({ leaf, spot, phase: Math.random() * Math.PI * 2, speed: 0.18 + Math.random() * 0.12 });
+            }
+        }
 
         // Lighting
-        scene.add(new THREE.HemisphereLight(0xfff4e2, 0xb08356, 0.5));
-        scene.add(new THREE.AmbientLight(0xffffff, 0.08));
-        const sun = new THREE.DirectionalLight(0xfff0d8, 0.42);
-        sun.position.set(-5, 7, 8);
-        sun.target.position.set(0.5, 0, 1);
+        const [skyColor, groundColor, hemiIntensity] = look.hemisphere;
+        scene.add(new THREE.HemisphereLight(skyColor, groundColor, hemiIntensity));
+        scene.add(new THREE.AmbientLight(0xffffff, look.ambient));
+        const sun = new THREE.DirectionalLight(look.sun.color, look.sun.intensity);
+        sun.position.set(...look.sun.position);
+        sun.target.position.set(...look.sun.target);
         sun.castShadow = true;
         sun.shadow.mapSize.set(2048, 2048);
-        sun.shadow.camera.left = -8;
-        sun.shadow.camera.right = 8;
-        sun.shadow.camera.top = 6;
-        sun.shadow.camera.bottom = -6;
+        sun.shadow.camera.left = -look.sun.reach;
+        sun.shadow.camera.right = look.sun.reach;
+        sun.shadow.camera.top = look.sun.reach * 0.75;
+        sun.shadow.camera.bottom = -look.sun.reach * 0.75;
         sun.shadow.camera.near = 1;
-        sun.shadow.camera.far = 25;
+        sun.shadow.camera.far = look.sun.reach * 3;
         sun.shadow.bias = -0.0008;
         scene.add(sun);
         scene.add(sun.target);
-
-        animated.mascot = setupMascot(model);
 
         return animated;
     }
@@ -509,14 +589,32 @@
             });
             if (world.globe) world.globe.rotation.y += dt * 0.25;
             world.windowSkies.forEach((tex) => { tex.offset.x += dt * 0.004; });
-            const pos = world.motes.geometry.attributes.position;
-            for (let i = 0; i < pos.count; i++) {
-                let y = pos.getY(i) + dt * 0.04;
-                if (y > 4.2) y = 0.4;
-                pos.setY(i, y);
-                pos.setX(i, pos.getX(i) + Math.sin(t * 0.3 + i) * dt * 0.02);
+            if (world.motes) {
+                const pos = world.motes.geometry.attributes.position;
+                for (let i = 0; i < pos.count; i++) {
+                    let y = pos.getY(i) + dt * 0.04;
+                    if (y > 4.2) y = 0.4;
+                    pos.setY(i, y);
+                    pos.setX(i, pos.getX(i) + Math.sin(t * 0.3 + i) * dt * 0.02);
+                }
+                pos.needsUpdate = true;
             }
-            pos.needsUpdate = true;
+            world.clouds.forEach(({ cloud, speed }) => {
+                cloud.position.x += dt * speed;
+                if (cloud.position.x > CLOUD_RANGE) cloud.position.x -= CLOUD_RANGE * 2;
+            });
+            world.trees.forEach(({ pivot, base, phase }) => {
+                pivot.rotation.z = base.z + Math.sin(t * 0.5 + phase) * 0.006 + Math.sin(t * 1.3 + phase) * 0.002;
+            });
+            world.leaves.forEach((l) => {
+                const { leaf, spot, phase, speed } = l;
+                leaf.position.y -= dt * speed;
+                leaf.position.x += Math.sin(t * 1.4 + phase) * dt * 0.25;
+                leaf.rotation.set(Math.sin(t * 1.1 + phase) * 1.2, t * 0.8 + phase, Math.sin(t * 1.7 + phase) * 0.8);
+                if (leaf.position.y < 0.02) {
+                    leaf.position.set(spot.x + (Math.random() - 0.5) * 8, 4.5, spot.z - 4 + Math.random() * 5);
+                }
+            });
         }
 
         updateMascot(t, motion);
@@ -589,5 +687,5 @@
         if (world) world.mascot.zzz.style.transform = '';
     }
 
-    window.Classroom3D = { start, stop };
+    window.Scene3D = { start, stop };
 })();
