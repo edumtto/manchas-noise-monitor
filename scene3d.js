@@ -23,6 +23,8 @@
     ];
     const UNLIT = ['LampBulb', 'WindowGlass', 'Sky', 'Cloud_'];
     const SMOOTH_SHADED = ['ChalkboardFace'];
+    // Rounded objects have no sharp edges to outline, so they get a silhouette outline instead
+    const SILHOUETTE_OUTLINE = ['Rock'];
 
     // Lighting for rooms, and for outdoor scenes (models with a `Sky` object)
     const LOOKS = {
@@ -180,6 +182,13 @@
         gradientMap.generateMipmaps = false;
         gradientMap.needsUpdate = true;
         const lineMaterial = new THREE.LineBasicMaterial({ color: OUTLINE_COLOR });
+        // Back faces pushed out along the normals, by an amount that grows with distance
+        // so the outline stays about 1.5px wide on screen
+        const silhouetteMaterial = new THREE.MeshBasicMaterial({ color: OUTLINE_COLOR, side: THREE.BackSide });
+        silhouetteMaterial.onBeforeCompile = (shader) => {
+            shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+                transformed += normal * 0.002 * -(modelViewMatrix * vec4(transformed, 1.0)).z;`);
+        };
         const converted = new Map();
 
         function convert(source, mesh) {
@@ -221,7 +230,9 @@
                 : convert(mesh.material, mesh);
             mesh.castShadow = !matchesName(mesh, NO_SHADOW_CAST);
             mesh.receiveShadow = true;
-            if (!matchesName(mesh, NO_OUTLINE)) {
+            if (matchesName(mesh, SILHOUETTE_OUTLINE)) {
+                mesh.add(new THREE.Mesh(mesh.geometry, silhouetteMaterial));
+            } else if (!matchesName(mesh, NO_OUTLINE)) {
                 mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 25), lineMaterial));
             }
         });
